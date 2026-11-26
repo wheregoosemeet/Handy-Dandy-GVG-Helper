@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>GvG Roster Builder</title>
+<title>GvG Roster Builder v4</title>
 <style>
   :root, :root[data-theme="light"] {
     --bg:        #eef1f6;
@@ -282,6 +282,17 @@
     background: var(--panel2); border-color: var(--border); color: var(--muted);
   }
   #helpBtn:hover { background: var(--accent); color: #fff; border-color: var(--accent2); }
+  /* half-chip spec pill (tiny) */
+  .chip.half .spec { font-size: 0.52rem; padding: 0 4px; border-radius: 4px; line-height: 1.4; }
+  /* ── Edit mode (iPhone-style wiggle) ── */
+  @keyframes wiggle { 0%{transform:rotate(-0.35deg)} 50%{transform:rotate(0.35deg)} 100%{transform:rotate(-0.35deg)} }
+  body.editing .slot .chip, body.editing .su { animation: wiggle .9s ease-in-out infinite; cursor: pointer !important; }
+  body.editing .slot .chip:nth-child(even), body.editing .su:nth-child(even) { animation-delay: -.45s; }
+  body.editing .slot .chip:hover, body.editing .su:hover { outline: 2px solid var(--accent2); outline-offset: 1px; }
+  #editBtn.active { background: #d97706; border-color: #f59e0b; color: #fff; }
+  .edit-banner { display:none; max-width:1560px; margin:0 auto 12px; padding:8px 14px; border-radius:10px;
+    background: rgba(217,119,6,.15); border:1px solid #d97706; font-size:.82rem; }
+  body.editing .edit-banner { display:block; }
   .chip.mismatch { box-shadow: 0 0 0 1px #b45309 inset; }
 
   /* ── Add-person modal ────────────────────────────────── */
@@ -395,6 +406,7 @@
   <div class="spacer"></div>
   <div class="toolbar">
     <button id="themeBtn" title="Toggle day / night">🌙 Dark</button>
+    <button id="editBtn" title="Edit players (name / class / spec)">✏️ Edit</button>
     <button id="saveBtn" class="primary">💾 Save state</button>
     <button id="copyBtn">📋 Copy text layout</button>
     <button id="resetBtn" class="danger">↺ Re-run core placement</button>
@@ -407,6 +419,8 @@
     <button type="button" data-games="6">6</button>
   </div>
 </header>
+
+<div class="edit-banner">✏️ <b>Edit mode</b> — click any player (board or sign-ups) to rename or change class / spec / note. Click <b>✏️ Done</b> to finish.</div>
 
 <div id="dropZone">
   <strong>⬇ Drag &amp; drop your sign-up .json here</strong>
@@ -449,6 +463,11 @@
       <li>A slot can only ever hold 2 players — adding a third is blocked.</li>
     </ul>
 
+    <h3>Edit mode</h3>
+    <ul>
+      <li>Click <b>✏️ Edit</b> — players wiggle. Click one to rename or change class, spec or note.</li>
+    </ul>
+
     <h3>Notes &amp; warnings</h3>
     <ul>
       <li>A yellow <b>⚠</b> on a player means they left a note in the sign-up. Hover over it to read it.</li>
@@ -467,7 +486,7 @@
 <div id="addOverlay">
   <div id="addModal">
     <button class="close-modal" id="closeAdd">✕</button>
-    <h2>＋ Add a person</h2>
+    <h2 id="apTitle">＋ Add a person</h2>
     <div class="form-row">
       <label for="ap-name">Name</label>
       <input id="ap-name" type="text" placeholder="Player name" autocomplete="off" />
@@ -509,6 +528,10 @@
       <span class="hpal" draggable="true" data-emoji="☂️" data-tip="Verneal">☂️</span>
       <span class="hpal" draggable="true" data-emoji="🪭" data-tip="Double Fan">🪭</span>
       <span class="hpal" draggable="true" data-emoji="⚔️" data-tip="DPS Hybrid">⚔️</span>
+      <span class="hpal" draggable="true" data-emoji="🤜" data-tip="Fist">🤜</span>
+      <span class="hpal" draggable="true" data-emoji="🔱" data-tip="Double Spear">🔱</span>
+      <span class="hpal" draggable="true" data-emoji="🪢" data-tip="Drum and Ribbon">🪢</span>
+      <span class="hpal" draggable="true" data-emoji="🥁" data-tip="Drum">🥁</span>
     </div>
     <span class="hybrid-hint">Drag onto any T / D / H slot (max 2 per slot). Click a marker to remove.</span>
   </div>
@@ -612,6 +635,10 @@ const SPECS = {
   Bamboocut_Dust:      { tag:"Dust",     role:"dps"  },
   Silkbind_Jade:       { tag:"Jade",     role:"dps"  },
   Silkbind_Deluge:     { tag:"Deluge",   role:"heal" },
+  // hybrid specs — usable by any class (colour follows the class)
+  Hybrid_DrumRibbon:   { tag:"Drum/Ribbon",  role:null },
+  Hybrid_DoubleSpear:  { tag:"Double Spear", role:null },
+  Hybrid_Heng:         { tag:"Heng",         role:null },
 };
 const ROLE_BUCKET = { Tank:"tank", Dps:"dps", Healer:"heal" };
 const SIDE_ICON   = { Assault:"⚔", Defence:"🛡" };
@@ -623,6 +650,7 @@ const POSITIONS   = [1,2,3,4,5];
 const HYBRID_NAME = {
   "🩸":"Twinblades", "🛡️":"MoBlade", "🍃":"Panacea",
   "☂️":"Verneal",   "🪭":"Double Fan", "⚔️":"DPS Hybrid",
+  "🤜":"Fist", "🔱":"Double Spear", "🪢":"Drum and Ribbon", "🥁":"Drum",
 };
 const HYBRID_DEFAULT = { tank:"🛡️", dps:"⚔️", heal:"🍃" };
 const HYBRID_MAX = 2;
@@ -646,9 +674,10 @@ function tokens(name){
   return [...new Set(parts)];
 }
 function specInfo(p){
+  const role = ROLE_BUCKET[p.role] || "dps";       // colour ALWAYS follows the class
   const s = SPECS[p.spec];
-  if (s) return s;
-  return { tag:(p.spec||"").split("_").pop() || p.role, role: ROLE_BUCKET[p.role]||"dps" };
+  const tag = s ? s.tag : ((p.spec||"").split("_").pop() || p.role);
+  return { tag, role };
 }
 function slotKey(side,g,i){ return side+"|"+g+"|"+i; }
 function escapeHtml(t){ return (t||"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -839,8 +868,10 @@ function halfCardHTML(key, o){
   const badge = p.note ? `<span class="note-badge"${tip}>⚠</span>` : "";
   const gms = o.games.length ? o.games.join(" ") : "–";
   const marks = occHybridsHTML(key, o, true);
+  const s = specInfo(p);
   return `<div class="chip half" draggable="true" data-id="${p.id}" data-ctx="slot:${key}" title="${escapeHtml(p.name)} — ${gamesLabel(o.games)}">
     <span class="name">${escapeHtml(p.name)}</span>${badge}
+    <span class="spec ${s.role}">${escapeHtml(s.tag)}</span>
     <span class="gstack">
       <span class="hmarks">${marks}</span>
       <span class="gbadge" data-slot="${escapeHtml(key)}" title="Click to change the game split">${gms}</span>
@@ -958,7 +989,7 @@ function renderSignups(){
     const partial = loc && loc.games && loc.games.length < NUM_GAMES ? " "+gamesShort(loc.games) : "";
     const where = loc ? `<span class="loc">${SIDE_ICON[loc.side]} ${loc.g}·${loc.pos}${partial}</span>` : "";
     const draggable = loc ? "" : `draggable="true" data-id="${p.id}" data-ctx="signup"`;
-    return `<div class="su ${loc?'placed':''}" ${draggable}>
+    return `<div class="su ${loc?'placed':''}" data-pid="${p.id}" ${draggable}>
       <span class="num">${p.pos}</span>
       <span class="sname">${escapeHtml(p.name)}</span>${p.note?`<span class="note-badge" data-tip="${escapeHtml(p.note)}">⚠</span>`:``}${where}
       <span class="sp ${s.role}">${escapeHtml(s.tag)}</span></div>`;
@@ -1282,10 +1313,11 @@ const apNote  = document.getElementById("ap-note");
 // Build the spec dropdown from SPECS (grouped by role bucket), plus a "none" option.
 function fillSpecOptions(){
   let html = `<option value="">— none —</option>`;
-  const byRole = { tank:[], dps:[], heal:[] };
-  Object.entries(SPECS).forEach(([key,info]) => byRole[info.role].push([key,info.tag]));
-  const label = { tank:"Tank", dps:"Dps", heal:"Healer" };
-  ["tank","dps","heal"].forEach(r => {
+  const byRole = { tank:[], dps:[], heal:[], hybrid:[] };
+  Object.entries(SPECS).forEach(([key,info]) => byRole[info.role||"hybrid"].push([key,info.tag]));
+  const label = { tank:"Tank", dps:"Dps", heal:"Healer", hybrid:"Hybrid (any class)" };
+  const cls = ROLE_BUCKET[apClass.value];
+  [cls, "hybrid", ...["tank","dps","heal"].filter(x=>x!==cls)].forEach(r => {
     if (!byRole[r].length) return;
     html += `<optgroup label="${label[r]}">`;
     byRole[r].forEach(([key,tag]) => html += `<option value="${key}">${escapeHtml(tag)}</option>`);
@@ -1294,20 +1326,52 @@ function fillSpecOptions(){
   apSpec.innerHTML = html;
 }
 fillSpecOptions();
+apClass.addEventListener("change", () => {
+  const cur = apSpec.value;
+  const extra = [...apSpec.options].find(o => o.value && !SPECS[o.value]);
+  fillSpecOptions();
+  if (extra) apSpec.appendChild(extra);
+  const info = SPECS[cur];
+  apSpec.value = (info && info.role && info.role !== ROLE_BUCKET[apClass.value]) ? "" : cur;
+});
 
+let editingId = null;
 function openAdd(){
+  editingId = null;
+  apClass.value = "Dps";
+  document.getElementById("apTitle").textContent = "＋ Add a person";
+  document.getElementById("confirmAdd").textContent = "Add to sign-ups";
+  fillSpecOptions();
   apName.value = ""; apClass.value = "Dps"; apSpec.value = ""; apNote.value = "";
   addOverlay.classList.add("open");
   setTimeout(() => apName.focus(), 30);
 }
 function closeAdd(){ addOverlay.classList.remove("open"); }
 
+function openEdit(pid){
+  const p = people[pid]; if (!p) return;
+  editingId = pid;
+  document.getElementById("apTitle").textContent = "✏️ Edit player";
+  document.getElementById("confirmAdd").textContent = "Save changes";
+  apClass.value = p.role;
+  fillSpecOptions();
+  // keep a non-standard spec from the sign-up selectable
+  if (p.spec && !SPECS[p.spec]) apSpec.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(p.spec)}">${escapeHtml(specInfo(p).tag)} (original)</option>`);
+  apName.value = p.name; apClass.value = p.role; apSpec.value = p.spec || ""; apNote.value = p.note || "";
+  addOverlay.classList.add("open");
+  setTimeout(() => apName.focus(), 30);
+}
 function confirmAddPerson(){
   const name = apName.value.trim();
   if (!name){ apName.focus(); return; }
   const role = apClass.value;                       // Tank / Dps / Healer
   const spec = apSpec.value;                        // SPECS key or ""
   const note = apNote.value.trim();
+  if (editingId && people[editingId]){
+    Object.assign(people[editingId], { name, role, spec, note });
+    editingId = null;
+    render(); saveRoster(); closeAdd(); return;
+  }
   const maxPos = Object.values(people).reduce((m,p)=>Math.max(m, p.pos||0), 0);
   const id = "manual_" + Date.now() + "_" + Math.floor(Math.random()*1000);
   people[id] = { id, name, role, spec, note, pos: maxPos + 1, manual: true };
@@ -1326,6 +1390,28 @@ document.getElementById("confirmAdd").addEventListener("click", confirmAddPerson
 addOverlay.addEventListener("click", e => { if (e.target === addOverlay) closeAdd(); });
 apName.addEventListener("keydown", e => { if (e.key === "Enter") confirmAddPerson(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeAdd(); });
+
+/* ── Edit mode ─────────────────────────────────────────────────────────── */
+let editMode = false;
+const editBtn = document.getElementById("editBtn");
+editBtn.addEventListener("click", () => {
+  editMode = !editMode;
+  document.body.classList.toggle("editing", editMode);
+  editBtn.classList.toggle("active", editMode);
+  editBtn.textContent = editMode ? "✏️ Done" : "✏️ Edit";
+});
+// capture phase so it runs before chip/badge/marker handlers
+document.addEventListener("click", e => {
+  if (!editMode) return;
+  const el = e.target.closest(".slot .chip, .su");
+  if (!el || e.target.closest(".x")) return;
+  const pid = el.dataset.id || el.dataset.pid;
+  if (!pid || !people[pid]) return;
+  e.preventDefault(); e.stopPropagation();
+  openEdit(pid);
+}, true);
+// no dragging while editing
+document.addEventListener("dragstart", e => { if (editMode) e.preventDefault(); }, true);
 
 /* ── Floating tooltip ───────────────────────────────────────────────────────
    A single element on <body>, positioned with fixed coords on hover, so it is
